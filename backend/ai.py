@@ -19,7 +19,7 @@ from .categories import CATEGORIES, OTHER
 ROOT = Path(__file__).resolve().parent.parent
 ENV_PATH = ROOT / ".env"
 API_URL = os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
-DEFAULT_MODEL = "anthropic/claude-sonnet-4.5"
+DEFAULT_MODEL = "anthropic/claude-sonnet-5.5"
 TIMEOUT = 90
 
 
@@ -114,9 +114,11 @@ def _request(method: str, path: str, payload: dict | None = None, key: str | Non
             detail = ""
         hints = {
             401: "Ключ OpenRouter не принят — проверьте его в настройках.",
-            402: "На балансе OpenRouter недостаточно средств.",
+            402: "На балансе OpenRouter недостаточно средств — пополните его на openrouter.ai/credits "
+                 "или выберите в настройках бесплатную модель (с «:free» в названии).",
             404: f"Модель «{get_model()}» не найдена — выберите другую в настройках.",
-            429: "Слишком много запросов к OpenRouter — подождите минуту.",
+            429: "OpenRouter перегружен или превышен лимит запросов (у бесплатных моделей он низкий) — "
+                 "подождите минуту или выберите другую модель.",
         }
         raise AIError(hints.get(exc.code, f"OpenRouter вернул ошибку {exc.code}.") + (f" ({detail})" if detail else "")) from exc
     except (urllib.error.URLError, TimeoutError) as exc:
@@ -139,7 +141,7 @@ def list_models() -> list[dict]:
     return models
 
 
-def complete(messages: list[dict], max_tokens: int = 1500, temperature: float = 0.3) -> str:
+def complete(messages: list[dict], max_tokens: int = 3000, temperature: float = 0.3) -> str:
     data = _request("POST", "/chat/completions", {
         "model": get_model(),
         "messages": messages,
@@ -149,14 +151,18 @@ def complete(messages: list[dict], max_tokens: int = 1500, temperature: float = 
     if data.get("error"):
         raise AIError(f"OpenRouter: {data['error'].get('message', 'неизвестная ошибка')}")
     try:
-        content = data["choices"][0]["message"]["content"]
+        choice = data["choices"][0]
+        content = choice["message"]["content"]
     except (KeyError, IndexError, TypeError) as exc:
         raise AIError("Модель вернула пустой ответ.") from exc
     if isinstance(content, list):  # некоторые модели отдают список частей
         content = "".join(p.get("text", "") for p in content if isinstance(p, dict))
     if not content or not content.strip():
         raise AIError("Модель вернула пустой ответ.")
-    return content.strip()
+    content = content.strip()
+    if choice.get("finish_reason") == "length":
+        content += "\n\n_(ответ обрезан по лимиту длины — попросите продолжить)_"
+    return content
 
 
 # ---------- контекст для модели ----------

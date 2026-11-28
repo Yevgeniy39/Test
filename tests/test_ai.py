@@ -97,7 +97,7 @@ def test_models_and_errors(fake):
     r = c.post("/api/ai/ask", json={"question": "?"})
     assert r.status_code == 502 and "не принят" in r.json()["detail"]
     fake.status = 402
-    assert "баланс" in c.post("/api/ai/ask", json={"question": "?"}).json()["detail"]
+    assert "средств" in c.post("/api/ai/ask", json={"question": "?"}).json()["detail"]
 
 
 def test_categorize_and_bulk_apply(fake):
