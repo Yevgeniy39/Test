@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import demo
+from . import ai, demo
 from .analyzer import analyze
 from .categories import CATEGORIES
 from .parser import StatementError, normalize, parse_statement
@@ -203,6 +203,77 @@ def export(fmt: str = Query("csv", pattern="^(csv|json)$"), start: str | None = 
     tx.to_csv(buf, sep=";", index=False, decimal=",")
     return Response(buf.getvalue().encode("utf-8-sig"), media_type="text/csv",
                     headers={"Content-Disposition": 'attachment; filename="transactions_report.csv"'})
+
+
+# ---------- ИИ-ассистент (OpenRouter) ----------
+
+def _ai_call(fn, *args):
+    try:
+        return fn(*args)
+    except ai.AIError as exc:
+        raise _error(str(exc), 502) from exc
+
+
+@app.get("/api/ai/status")
+def ai_status():
+    return ai.status()
+
+
+class AISettings(BaseModel):
+    key: str | None = None
+    model: str | None = None
+
+
+@app.post("/api/ai/settings")
+def ai_settings(s: AISettings):
+    try:
+        ai.save_settings(s.key, s.model)
+    except ai.AIError as exc:
+        raise _error(str(exc)) from exc
+    return ai.status()
+
+
+@app.get("/api/ai/models")
+def ai_models():
+    return {"models": _ai_call(ai.list_models), "current": ai.get_model()}
+
+
+class AIQuestion(BaseModel):
+    question: str
+    history: list[dict] = []
+    start: str | None = None
+    end: str | None = None
+
+
+@app.post("/api/ai/ask")
+def ai_ask(q: AIQuestion):
+    report = _report(q.start, q.end)
+    return {"answer": _ai_call(ai.ask, report, q.question, q.history), "model": ai.get_model()}
+
+
+class AIPeriod(BaseModel):
+    start: str | None = None
+    end: str | None = None
+
+
+@app.post("/api/ai/categorize")
+def ai_categorize(p: AIPeriod):
+    return {"suggestions": _ai_call(ai.suggest_categories, _report(p.start, p.end))}
+
+
+class BulkCategoryRules(BaseModel):
+    rules: list[CategoryRule]
+
+
+@app.post("/api/rules/category/bulk")
+def set_categories(body: BulkCategoryRules):
+    rules = load_rules()
+    for r in body.rules:
+        if r.category not in CATEGORIES:
+            raise _error(f"Неизвестная категория: {r.category}")
+        rules["category_overrides"][r.merchant_key] = r.category
+    save_rules(rules)
+    return {"ok": True, "count": len(body.rules)}
 
 
 # ---------- фронтенд ----------
