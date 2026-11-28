@@ -1,0 +1,9 @@
+{
+  "category_overrides": {},
+  "not_subscription": [],
+  "settings": {
+    "amount_tolerance": 0.1,
+    "anomaly_multiplier": 3.0,
+    "top_n": 5
+  }
+}

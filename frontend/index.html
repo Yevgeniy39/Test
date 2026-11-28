@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Трекер подписок</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23257de0'/><path d='M9 17l4 4 10-10' stroke='white' stroke-width='3' fill='none' stroke-linecap='round'/></svg>">
+  <script>
+    // Тема до отрисовки, чтобы не мигало.
+    (function () {
+      let t = null;
+      try { t = localStorage.getItem("theme"); } catch (e) {}
+      if (t === "dark" || (!t && matchMedia("(prefers-color-scheme: dark)").matches)) document.documentElement.classList.add("dark");
+    })();
+  </script>
+  <!-- Библиотеки лежат локально: страница работает офлайн и никуда не отправляет данные. -->
+  <script src="/vendor/tailwind.js"></script>
+  <script src="/vendor/chart.umd.js"></script>
+  <style type="text/tailwindcss">
+    @custom-variant dark (&:where(.dark, .dark *));
+    @theme {
+      --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    }
+    @utility card { @apply rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900; }
+    @utility btn { @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50 cursor-pointer; }
+    @utility btn-primary { @apply btn bg-blue-600 text-white hover:bg-blue-700; }
+    @utility btn-ghost { @apply btn border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800; }
+    @utility input { @apply rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100; }
+    @utility muted { @apply text-slate-500 dark:text-slate-400; }
+    @utility chip { @apply inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium; }
+  </style>
+  <style>
+    :root { --chart-1: #257de0; --chart-grid: #e2e8f0; --chart-text: #64748b; }
+    .dark { --chart-1: #338ced; --chart-grid: #1e293b; --chart-text: #94a3b8; }
+    body { background: #f8fafc; }
+    .dark body { background: #020617; }
+    .tabular { font-variant-numeric: tabular-nums; }
+    #dropzone.drag { border-color: #257de0; background: color-mix(in srgb, #257de0 8%, transparent); }
+  </style>
+</head>
+<body class="min-h-screen text-slate-800 antialiased dark:text-slate-100">
+  <header class="sticky top-0 z-20 border-b border-slate-200 bg-white/85 backdrop-blur dark:border-slate-800 dark:bg-slate-950/85">
+    <div class="mx-auto flex max-w-7xl items-center gap-3 px-4 py-3">
+      <div class="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-600 text-white">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 3v6h6"/></svg>
+      </div>
+      <div class="min-w-0 flex-1">
+        <h1 class="truncate text-base font-semibold sm:text-lg">Трекер подписок и скрытых трат</h1>
+        <p class="hidden text-xs muted sm:block">🔒 Данные обрабатываются только на этом компьютере</p>
+      </div>
+      <div id="header-actions" class="hidden items-center gap-2 sm:flex"></div>
+      <button id="theme-toggle" class="btn-ghost !px-3" title="Переключить тему" aria-label="Переключить тему">
+        <span class="dark:hidden">🌙</span><span class="hidden dark:inline">☀️</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="mx-auto max-w-7xl px-4 py-6">
+    <div id="toast" class="fixed bottom-4 left-1/2 z-50 hidden -translate-x-1/2 rounded-xl px-4 py-3 text-sm text-white shadow-lg"></div>
+
+    <!-- ===== Пустое состояние / загрузка ===== -->
+    <section id="upload-view" class="mx-auto max-w-2xl py-8 sm:py-14">
+      <h2 class="text-center text-2xl font-semibold sm:text-3xl">Найдите подписки и скрытые траты</h2>
+      <p class="mt-3 text-center muted">Загрузите CSV-выписку из банка — приложение найдёт регулярные списания, посчитает их годовую стоимость и подсветит крупные покупки.</p>
+      <label id="dropzone" for="file-input" class="mt-8 flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-white px-6 py-12 text-center transition hover:border-blue-400 dark:border-slate-700 dark:bg-slate-900">
+        <svg class="mb-3 text-blue-600" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 16V4m0 0-4 4m4-4 4 4"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+        <span class="font-medium">Перетащите CSV-файл сюда</span>
+        <span class="mt-1 text-sm muted">или нажмите, чтобы выбрать · UTF-8 / Windows-1251 · разделитель , ; или Tab</span>
+        <input id="file-input" type="file" accept=".csv,.txt,.tsv,text/csv" class="hidden">
+      </label>
+      <div class="mt-5 flex flex-wrap items-center justify-center gap-3">
+        <button id="demo-btn" class="btn-primary">✨ Загрузить демо-данные</button>
+        <a href="/api/demo.csv" class="btn-ghost">Скачать пример CSV</a>
+      </div>
+      <p id="upload-status" class="mt-4 min-h-6 text-center text-sm muted"></p>
+    </section>
+
+    <!-- ===== Дашборд ===== -->
+    <section id="dashboard" class="hidden space-y-6">
+      <div class="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+        <div class="min-w-0">
+          <div class="flex flex-wrap items-center gap-2">
+            <h2 class="text-xl font-semibold">Обзор расходов</h2>
+            <span id="source-chip" class="chip bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"></span>
+          </div>
+          <p id="meta-line" class="mt-1 text-sm muted"></p>
+        </div>
+        <div class="flex flex-wrap items-end gap-2">
+          <label class="text-xs muted">С<input id="date-start" type="date" class="input mt-1 block"></label>
+          <label class="text-xs muted">По<input id="date-end" type="date" class="input mt-1 block"></label>
+          <div class="flex flex-wrap gap-1" id="presets"></div>
+        </div>
+      </div>
+      <div id="warnings" class="hidden rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"></div>
+
+      <!-- KPI -->
+      <div class="grid grid-cols-2 gap-3 lg:grid-cols-4" id="kpis"></div>
+
+      <div class="grid gap-6 lg:grid-cols-5">
+        <!-- Подписки -->
+        <div class="card lg:col-span-3">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h3 class="font-semibold">Найденные подписки</h3>
+              <p class="text-xs muted">Регулярные списания с похожей суммой каждую неделю или месяц</p>
+            </div>
+            <span id="subs-count" class="chip bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300"></span>
+          </div>
+          <ul id="subs-list" class="mt-4 divide-y divide-slate-100 dark:divide-slate-800"></ul>
+          <details id="dismissed-box" class="mt-3 hidden">
+            <summary class="cursor-pointer text-sm muted">Снятые с подписок (<span id="dismissed-count"></span>)</summary>
+            <ul id="dismissed-list" class="mt-2 space-y-1"></ul>
+          </details>
+        </div>
+        <!-- Аномалии -->
+        <div class="card lg:col-span-2">
+          <h3 class="font-semibold">Крупные и необычные траты</h3>
+          <p class="text-xs muted" id="anomaly-hint"></p>
+          <ul id="anomaly-list" class="mt-4 space-y-2"></ul>
+        </div>
+      </div>
+
+      <div class="grid gap-6 lg:grid-cols-2">
+        <div class="card">
+          <h3 class="font-semibold">Расходы по категориям</h3>
+          <p class="text-xs muted">Нажмите на столбец, чтобы отфильтровать таблицу</p>
+          <div class="relative mt-4 h-72"><canvas id="cat-chart" aria-label="Расходы по категориям" role="img"></canvas></div>
+        </div>
+        <div class="card">
+          <h3 class="font-semibold">Расходы по месяцам</h3>
+          <p class="text-xs muted">Сумма всех списаний за месяц</p>
+          <div class="relative mt-4 h-72"><canvas id="month-chart" aria-label="Расходы по месяцам" role="img"></canvas></div>
+        </div>
+      </div>
+
+      <!-- Транзакции -->
+      <div class="card !p-0">
+        <div class="flex flex-col gap-3 p-5 md:flex-row md:items-center md:justify-between">
+          <div>
+            <h3 class="font-semibold">Транзакции</h3>
+            <p class="text-xs muted">Смена категории сохраняется как правило для этого получателя</p>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <input id="search" type="search" placeholder="Поиск по названию…" class="input w-full sm:w-56">
+            <select id="cat-filter" class="input"></select>
+            <label class="flex items-center gap-2 text-sm muted"><input id="only-anomalies" type="checkbox" class="h-4 w-4 accent-blue-600"> Только аномалии</label>
+          </div>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full min-w-[640px] text-sm">
+            <thead class="border-y border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide muted dark:border-slate-800 dark:bg-slate-950/50">
+              <tr><th class="px-5 py-2 font-medium">Дата</th><th class="px-3 py-2 font-medium">Описание</th><th class="px-3 py-2 font-medium">Категория</th><th class="px-5 py-2 text-right font-medium">Сумма</th></tr>
+            </thead>
+            <tbody id="tx-body" class="divide-y divide-slate-100 dark:divide-slate-800"></tbody>
+          </table>
+        </div>
+        <div class="flex items-center justify-between p-4 text-sm muted">
+          <span id="tx-summary"></span>
+          <button id="tx-more" class="btn-ghost hidden">Показать ещё</button>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap gap-2 sm:hidden" id="mobile-actions"></div>
+    </section>
+  </main>
+
+  <!-- ===== Сопоставление колонок ===== -->
+  <dialog id="mapping-dialog" class="m-auto w-[min(720px,calc(100vw-2rem))] rounded-2xl bg-white p-0 text-slate-800 shadow-2xl backdrop:bg-slate-950/50 dark:bg-slate-900 dark:text-slate-100">
+    <form method="dialog" id="mapping-form" class="p-6">
+      <h3 class="text-lg font-semibold">Уточните колонки выписки</h3>
+      <p class="mt-1 text-sm muted">Не удалось однозначно определить, где дата, сумма и описание. Выберите колонки вручную.</p>
+      <div class="mt-5 grid gap-3 sm:grid-cols-2">
+        <label class="text-sm">Дата операции<select name="date" class="input mt-1 w-full" required></select></label>
+        <label class="text-sm">Сумма (списание)<select name="amount" class="input mt-1 w-full" required></select></label>
+        <label class="text-sm">Описание / получатель<select name="description" class="input mt-1 w-full" required></select></label>
+        <label class="text-sm">Зачисления (необязательно)<select name="credit" class="input mt-1 w-full"></select></label>
+      </div>
+      <div class="mt-5 overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+        <table class="w-full text-xs" id="mapping-preview"></table>
+      </div>
+      <p id="mapping-error" class="mt-3 text-sm text-red-600"></p>
+      <div class="mt-5 flex justify-end gap-2">
+        <button value="cancel" formnovalidate class="btn-ghost">Отмена</button>
+        <button value="ok" id="mapping-ok" class="btn-primary">Анализировать</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/app.js"></script>
+</body>
+</html>
